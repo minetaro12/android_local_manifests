@@ -72,6 +72,8 @@ system)
         "$PWD/$dev/normal/patches/0004-audio-policy-system-path.patch"
     apply_tree_patch "$tree/packages/apps/Settings" \
         "$PWD/$dev/normal/patches/0005-settings-legacy-usb.patch"
+    apply_tree_patch "$tree/system/sepolicy" \
+        "$PWD/$dev/normal/patches/0006-selinux-vendor-compat.patch"
 
     # The stock Android 10 libbinder provides both symbols required by the
     # vendor libgui_vendor.so (PermissionCache and Parcel::readWeakBinder),
@@ -135,6 +137,17 @@ PY
     else
         echo "Warning: aapt2 not found; skipping framework auto-brightness resource check" >&2
     fi
+    # Keep ADB key authorization enabled in the final product and make sure
+    # the platform SELinux compatibility rule reached plat_sepolicy.cil.
+    grep -Eq '^ro\.adb\.secure=1$' \
+        "$ANDROID_PRODUCT_OUT/system/product/build.prop"
+    if grep -Eq '^ro\.adb\.secure=0$' \
+        "$ANDROID_PRODUCT_OUT/system/product/build.prop"; then
+        echo "Unexpected ro.adb.secure=0 in product build.prop" >&2
+        exit 1
+    fi
+    grep -Eq 'allow mlstrustedsubject hwservicemanager_prop \(file \([^)]*(open[^)]*read|read[^)]*open)' \
+        "$ANDROID_PRODUCT_OUT/system/etc/selinux/plat_sepolicy.cil"
     cmp "$key" "$ANDROID_PRODUCT_OUT/root/verity_key"
     cp "$ANDROID_PRODUCT_OUT/system.img" "$out/"
     for abi in lib lib64; do
