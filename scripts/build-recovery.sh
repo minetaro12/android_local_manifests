@@ -29,19 +29,62 @@ system)
     check_webview_apk
     key="$PWD/$dev/prebuilt/verity_key"
     echo "b71362eb96fa27427025644c973ab79cb86796ff3b8578589eedbd71fa02bfd2  $key" | sha256sum -c -
+    (cd "$dev" && sha256sum -c normal/build-inputs.sha256)
+
+    applied_patches=()
+    apply_tree_patch() {
+        local dir=$1 patch=$2
+        if git -C "$dir" apply --check "$patch" 2>/dev/null; then
+            git -C "$dir" apply "$patch"
+            applied_patches+=("$dir:$patch")
+        elif git -C "$dir" apply -R --check "$patch" 2>/dev/null; then
+            echo "S3-SH patch already present: $patch"
+        else
+            echo "Unexpected source tree for patch: $patch" >&2
+            exit 1
+        fi
+    }
+    cleanup_patches() {
+        local entry dir patch
+        for ((i=${#applied_patches[@]}-1; i>=0; i--)); do
+            entry=${applied_patches[$i]}
+            dir=${entry%%:*}
+            patch=${entry#*:}
+            git -C "$dir" apply -R "$patch" || true
+        done
+    }
+    trap cleanup_patches EXIT
+
     # Keep the platform's single root/verity_key install rule. The temporary
-    # patch only affects this product. A Spot interruption can leave it applied.
+    # patches only affect this product. A Spot interruption can leave them applied.
     patch_file="$PWD/$dev/normal/verity-key.patch"
     make_tree="$PWD/build/make"
-    if git -C "$make_tree" apply --check "$patch_file" 2>/dev/null; then
-        git -C "$make_tree" apply "$patch_file"
-        trap 'git -C "$make_tree" apply -R "$patch_file"' EXIT
-    elif git -C "$make_tree" apply -R --check "$patch_file" 2>/dev/null; then
-        echo "S3-SH verity_key rule already present"
-    else
-        echo "Unexpected Android.mk; check verity_key rule" >&2
-        exit 1
-    fi
+    apply_tree_patch "$make_tree" "$patch_file"
+
+    # Android 11 system / Android 10 vendor compatibility fixes.
+    apply_tree_patch "$tree/vendor/qcom/opensource/interfaces" \
+        "$PWD/$dev/normal/patches/0001-cryptfshw-hal-order.patch"
+    apply_tree_patch "$tree/external/perfetto" \
+        "$PWD/$dev/normal/patches/0002-perfetto-start.patch"
+    apply_tree_patch "$tree/system/linkerconfig" \
+        "$PWD/$dev/normal/patches/0003-linkerconfig-vendor-compat.patch"
+    apply_tree_patch "$tree/system/media" \
+        "$PWD/$dev/normal/patches/0004-audio-policy-system-path.patch"
+    apply_tree_patch "$tree/packages/apps/Settings" \
+        "$PWD/$dev/normal/patches/0005-settings-legacy-usb.patch"
+
+    # The stock Android 10 libbinder provides both symbols required by the
+    # vendor libgui_vendor.so (PermissionCache and Parcel::readWeakBinder),
+    # unlike either the Android 11 system libbinder or the VNDK 29 prebuilt.
+    # The arm64 VNDK 29 snapshot's 32-bit second-arch library lives under
+    # arm64/arch-arm-armv8-a, not arm/arch-arm-armv7-a-neon.
+    vndk64="$tree/prebuilts/vndk/v29/arm64/arch-arm64-armv8-a/shared/vndk-core/libbinder.so"
+    vndk32="$tree/prebuilts/vndk/v29/arm64/arch-arm-armv8-a/shared/vndk-core/libbinder.so"
+    test -s "$vndk64" && test -s "$vndk32"
+    install -m 0644 "$dev/prebuilt/compat/libbinder64.so" "$vndk64"
+    install -m 0644 "$dev/prebuilt/compat/libbinder32.so" "$vndk32"
+    echo "6dc664dcf89b5285a1389af26d246b6d79accfe81fa4d4e40d7bd3eb9e8a484a  $vndk64" | sha256sum -c -
+    echo "51d87477f0ab5f9b315287a769218793b03645ffaecfaeaefb90b3db1f8bb92e  $vndk32" | sha256sum -c -
     df -h "$base"
     source build/envsetup.sh
     lunch lineage_rome_sprout_system-userdebug
@@ -51,6 +94,19 @@ system)
     [[ $(get_build_var BOARD_SYSTEMIMAGE_PARTITION_SIZE) == 2854055936 ]]
     m -j"${JOBS:-16}" systemimage checkvintf
     test -s "$ANDROID_PRODUCT_OUT/system.img"
+    # Catch stale incremental outputs: both ABI copies must be the stock
+    # Android 10 libbinder, and the Bluetooth Audio HAL 2.0 module must be used.
+    echo "6dc664dcf89b5285a1389af26d246b6d79accfe81fa4d4e40d7bd3eb9e8a484a  $ANDROID_PRODUCT_OUT/system/system_ext/apex/com.android.vndk.v29/lib64/libbinder.so" | sha256sum -c -
+    echo "51d87477f0ab5f9b315287a769218793b03645ffaecfaeaefb90b3db1f8bb92e  $ANDROID_PRODUCT_OUT/system/system_ext/apex/com.android.vndk.v29/lib/libbinder.so" | sha256sum -c -
+    grep -q 'href="bluetooth_audio_policy_configuration.xml"' \
+        "$ANDROID_PRODUCT_OUT/system/etc/audio_policy_configuration.xml"
+    grep -q '<module name="bluetooth" halVersion="2.0">' \
+        "$ANDROID_PRODUCT_OUT/system/etc/bluetooth_audio_policy_configuration.xml"
+    echo "73ec96eb0eda0299092484664280c83bd99f8f582267a7f58b47ac533df3c543  $ANDROID_PRODUCT_OUT/system/system_ext/apex/com.android.vndk.v29/lib/com.qualcomm.qti.wifidisplayhal@1.0.so" | sha256sum -c -
+    grep -Fq 'sys.usb.config=mtp,adb && property:sys.usb.configfs=0' \
+        "$ANDROID_PRODUCT_OUT/system/etc/init/init.rome_sprout.rc"
+    grep -Fq 'write /sys/class/android_usb/android0/functions mtp' \
+        "$ANDROID_PRODUCT_OUT/system/etc/init/init.rome_sprout.rc"
     cmp "$key" "$ANDROID_PRODUCT_OUT/root/verity_key"
     cp "$ANDROID_PRODUCT_OUT/system.img" "$out/"
     for abi in lib lib64; do

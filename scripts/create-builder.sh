@@ -23,7 +23,7 @@ trap 'rm -rf "$tmp"' EXIT
 # The VM name and both disk names are fixed. This is a single insert, not a start.
 gcloud compute instances create "$vm" "${flags[@]}" \
     --machine-type=e2-standard-8 --provisioning-model=SPOT \
-    --instance-termination-action=STOP --max-run-duration=6h \
+    --instance-termination-action=STOP --max-run-duration=12h \
     --maintenance-policy=TERMINATE --no-restart-on-failure \
     --image-project=ubuntu-os-cloud --image-family=ubuntu-2204-lts \
     --boot-disk-type=pd-balanced --boot-disk-size=30GB --no-boot-disk-auto-delete \

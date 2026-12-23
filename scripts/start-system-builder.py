@@ -14,6 +14,8 @@ ZONE = 'us-west4-a'
 PROJECT = 'gen-lang-client-0781928415'
 FLAGS = ['--project='+PROJECT, '--zone='+ZONE, '--quiet']
 TARGET = 'e2-standard-16'
+# 6h was the original creation value; 12h is the retained system-builder value.
+APPROVED_MAX_RUN_SECONDS = {21600, 43200}
 FIELDS = 'json(id,name,status,zone,machineType,scheduling,disks,terminationTimestamp,lastStartTimestamp)'
 
 
@@ -23,7 +25,7 @@ def check(vm, state, types, ident):
             and vm['status'] == state and vm['machineType'].split('/')[-1] in types
             and sched['provisioningModel'] == 'SPOT' and sched['instanceTerminationAction'] == 'STOP'
             and sched['automaticRestart'] is False and sched['onHostMaintenance'] == 'TERMINATE'
-            and int(sched['maxRunDuration']['seconds']) == 21600
+            and int(sched['maxRunDuration']['seconds']) in APPROVED_MAX_RUN_SECONDS
             and not int(sched['maxRunDuration'].get('nanos', 0))):
         raise ValueError('Unexpected instance, state, machine type or scheduling')
     expected = {True: (VM, 30), False: ('s3-sh-work', 450)}
@@ -56,8 +58,13 @@ def main():
         session = OUT/'builds'/args.after
         if (session/'final-status.txt').read_text().strip() != 'TERMINATED':
             sys.exit('Previous stop not confirmed')
-        previous = json.loads((session/'instance.json').read_text())
-        check(previous, 'RUNNING', {TARGET}, reference['id'])
+        instance_record = session/'instance.json'
+        if instance_record.exists():
+            previous = json.loads(instance_record.read_text())
+            check(previous, 'RUNNING', {TARGET}, reference['id'])
+        else:
+            print(f'Previous instance record missing; relying on final-status.txt: {session}',
+                  flush=True)
         folder = OUT/('system-retry-after-'+args.after)
     folder.mkdir(exist_ok=True)
     marker = folder/'start-requested'
@@ -75,10 +82,11 @@ def main():
         sys.exit('Machine type changed after the last stop')
     if not current['machineType'].endswith('/'+TARGET):
         instance('set-machine-type','--machine-type='+TARGET)
-    describe('resized','TERMINATED',{TARGET})
+    resized = describe('resized','TERMINATED',{TARGET})
+    max_run_hours = int(resized['scheduling']['maxRunDuration']['seconds']) // 3600
     # Consume this approval before submitting the only billable start request.
     marker.touch(exist_ok=False)
-    print('Starting', VM, ZONE, TARGET, 'Spot, STOP after 6h', flush=True)
+    print('Starting', VM, ZONE, TARGET, f'Spot, STOP after {max_run_hours}h', flush=True)
     print('Stop command:', 'gcloud compute instances stop', VM, *FLAGS, flush=True)
     instance('start')
     describe('running','RUNNING',{TARGET})

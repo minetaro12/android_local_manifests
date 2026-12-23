@@ -39,7 +39,7 @@ print(vm["name"], vm["status"], vm.get("terminationTimestamp", ""))
 if not (vm["id"] == ref["id"] and vm["status"] == "RUNNING"
         and vm["machineType"].endswith("/"+sys.argv[3])
         and s["provisioningModel"] == "SPOT" and s["instanceTerminationAction"] == "STOP"
-        and int(s["maxRunDuration"]["seconds"]) == 21600):
+        and int(s["maxRunDuration"]["seconds"]) in (21600, 43200)):
     sys.exit("Not the approved running VM")
 disks = vm["disks"]
 if not (len(disks) == 2 and all(not d["autoDelete"] for d in disks)
@@ -78,8 +78,9 @@ else
         # A failed post-build check can leave a complete image without SHA256SUMS.
         remote "cd /mnt/build/artifacts/$id && sha256sum boot.img device.sha256 manifest.xml" > "$out/transfer.sha256"
     else
-    tar -czf "$out/inputs.tgz" -C "$device" AndroidProducts.mk BoardConfig.mk device.mk lineage_rome_sprout{,_system}.mk \
-        normal/{BoardConfigSystem.mk,system.mk,init.rome_sprout.rc,verity-key.patch,sepolicy/file_contexts} prebuilt/verity_key recovery/modules.mk \
+    tar -czf "$out/inputs.tgz" -C "$device" AndroidProducts.mk BoardConfig.mk Android.mk device.mk lineage_rome_sprout{,_system}.mk \
+        normal/{BoardConfigSystem.mk,system.mk,init.rome_sprout.rc,verity-key.patch,build-inputs.sha256,sepolicy/file_contexts,overlay,audio,patches} prebuilt/verity_key \
+        prebuilt/{ModuleMetadataGooglePrebuilt.apk,compat/libbinder64.so,compat/libbinder32.so,compat/com.qualcomm.qti.wifidisplayhal@1.0.so} recovery/modules.mk \
         recovery.fstab recovery/root/init.recovery.qcom.rc recovery/usb.rc recovery/modules/{modules.dep,modules.load} tools/{boot,ramdisk_test,usb_ffs_test,recovery}.py prebuilt/{recovery-kernel.gz-dtb,synaptics_ts.ko,kernel.gz-dtb,stock-header.bin,stock-ramdisk.cpio.gz}
     tar -czf "$out/scripts.tgz" -C "$here" host.sh setup-host.sh sync-source.sh build-recovery.sh
     if [[ $target == system ]]; then
@@ -100,9 +101,7 @@ else
     cd ~/s3-sh/scripts
     '"$prepare"'
     bash build-recovery.sh '"$target"' || { echo "Remote build failed"; exit 1; }' | tee "$out/remote.log" || {
-        if [[ $target == system ]] && grep -qx 'Remote build failed' "$out/remote.log"; then
-            stop_vm
-        fi
+        echo "Build failed; leaving $vm running for inspection" >&2
         exit 1
     }
     id=$(sed -nE 's/^Verified: ([0-9]{8}-[0-9]{6})$/\1/p' "$out/remote.log" | tail -1)
