@@ -107,6 +107,34 @@ system)
         "$ANDROID_PRODUCT_OUT/system/etc/init/init.rome_sprout.rc"
     grep -Fq 'write /sys/class/android_usb/android0/functions mtp' \
         "$ANDROID_PRODUCT_OUT/system/etc/init/init.rome_sprout.rc"
+    # Auto-brightness must match stock; otherwise Settings hides the toggle
+    # and DisplayPowerController stays in manual mode.
+    aapt2=""
+    if [[ -x "$ANDROID_HOST_OUT/bin/aapt2" ]]; then
+        aapt2="$ANDROID_HOST_OUT/bin/aapt2"
+    elif [[ -x "$tree/prebuilts/sdk/tools/linux/bin/aapt2" ]]; then
+        aapt2="$tree/prebuilts/sdk/tools/linux/bin/aapt2"
+    fi
+    if [[ -n "$aapt2" ]]; then
+        "$aapt2" dump resources "$ANDROID_PRODUCT_OUT/system/framework/framework-res.apk" \
+            > "$out/framework-res.dump"
+        python3 - "$out/framework-res.dump" <<'PY'
+import re
+import sys
+text = open(sys.argv[1]).read()
+for resource, expected in (
+    ('bool/config_automatic_brightness_available', 'true'),
+    ('array/config_autoBrightnessLevels', 'size=7'),
+    ('array/config_autoBrightnessLcdBacklightValues', 'size=8'),
+):
+    match = re.search(r'resource 0x[0-9a-f]+ ' + re.escape(resource) + r'\n\s+\(\) ([^\n]+)', text)
+    if not match or expected not in match.group(1):
+        actual = match.group(1) if match else 'missing'
+        raise SystemExit(f'Unexpected {resource}: {actual}')
+PY
+    else
+        echo "Warning: aapt2 not found; skipping framework auto-brightness resource check" >&2
+    fi
     cmp "$key" "$ANDROID_PRODUCT_OUT/root/verity_key"
     cp "$ANDROID_PRODUCT_OUT/system.img" "$out/"
     for abi in lib lib64; do
