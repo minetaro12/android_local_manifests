@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <manifest>
+  <!-- Hybrid completion branch: stock boot/kernel/vendor/ODM/OEM, LineageOS system image only. -->
   <remote name="sharp-local" fetch="https://github.com/minetaro12/" />
-  <project name="android_device_sharp_rome_sprout" path="device/sharp/rome_sprout" remote="sharp-local" revision="lineage-18.1" />
-  <project name="proprietary_vendor_sharp_rome_sprout" path="vendor/sharp/rome_sprout" remote="sharp-local" revision="lineage-18.1" />
+  <project name="android_device_sharp_rome_sprout" path="device/sharp/rome_sprout" remote="sharp-local" revision="hybrid-18.1" />
+  <project name="proprietary_vendor_sharp_rome_sprout" path="vendor/sharp/rome_sprout" remote="sharp-local" revision="hybrid-18.1" />
 </manifest>
